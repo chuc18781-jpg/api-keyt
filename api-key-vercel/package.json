@@ -1,0 +1,7 @@
+{
+  "name": "api-key-vercel",
+  "version": "1.0.0",
+  "description": "Dịch vụ API key công khai + trang admin, chạy trên Vercel với Upstash Redis",
+  "engines": { "node": ">=20" },
+  "license": "MIT"
+}

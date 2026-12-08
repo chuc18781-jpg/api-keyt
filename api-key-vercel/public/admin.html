@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quản trị API Key</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--ink:#1c2230;--mut:#667085;--line:#e4e7ec;--pri:#2559e8;--pri-d:#1b45b9;--ok:#12805c;--warn:#b54708;--err:#c0262d}
+  @media (prefers-color-scheme:dark){:root{--bg:#10131a;--card:#181c25;--ink:#e8ebf2;--mut:#98a2b3;--line:#2a3040;--pri:#5b8aff;--pri-d:#7aa0ff;--ok:#3ccf91;--warn:#f5a623;--err:#ff6b72}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  header{display:flex;align-items:center;justify-content:space-between;padding:14px 24px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+  header h1{font-size:16px;margin:0}
+  main{max-width:1100px;margin:0 auto;padding:20px 16px 60px}
+  nav{display:flex;gap:4px;margin-bottom:16px;flex-wrap:wrap}
+  nav button{background:none;border:0;padding:8px 14px;border-radius:8px;color:var(--mut);cursor:pointer;font:inherit;font-weight:600}
+  nav button.on{background:var(--card);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+  .row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:12px}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
+  .stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+  .stat b{display:block;font-size:22px}.stat span{color:var(--mut);font-size:12px}
+  table{width:100%;border-collapse:collapse}
+  th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+  th{font-size:12px;color:var(--mut);font-weight:600;white-space:nowrap}
+  .scroll{overflow-x:auto}
+  button.b,a.b{background:var(--pri);color:#fff;border:0;border-radius:8px;padding:7px 12px;cursor:pointer;font:inherit;font-weight:600}
+  button.b:hover{background:var(--pri-d)}
+  button.g{background:none;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:5px 10px;cursor:pointer;font:inherit}
+  button.g:hover{border-color:var(--mut)}
+  button.d{color:var(--err)}
+  input,select,textarea{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+  textarea{min-height:70px;resize:vertical;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+  label{display:block;font-size:12px;font-weight:600;color:var(--mut);margin:10px 0 4px}
+  .hint{font-weight:400;color:var(--mut)}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+  @media(max-width:600px){.grid{grid-template-columns:1fr}}
+  .tag{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;font-weight:600;background:var(--bg);border:1px solid var(--line)}
+  .tag.ok{color:var(--ok)}.tag.off{color:var(--err)}.tag.warn{color:var(--warn)}
+  code,.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px}
+  dialog{border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);max-width:560px;width:calc(100% - 24px);padding:20px}
+  dialog::backdrop{background:rgba(0,0,0,.45)}
+  .acts{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
+  .keybox{background:var(--bg);border:1px dashed var(--pri);border-radius:8px;padding:10px;word-break:break-all;user-select:all}
+  #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:8px;opacity:0;pointer-events:none;transition:.2s;z-index:50}
+  #toast.show{opacity:1}
+  #login{max-width:340px;margin:12vh auto}
+  .err{color:var(--err);min-height:20px;margin-top:8px}
+  .sw{display:flex;gap:8px;align-items:center}.sw input{width:auto}
+  .muted{color:var(--mut)}
+</style>
+</head>
+<body>
+<div id="login" class="card" hidden>
+  <h2 style="margin-top:0">Quản trị API Key</h2>
+  <label for="pw">Mật khẩu admin</label>
+  <input id="pw" type="password" autocomplete="current-password">
+  <div class="err" id="lerr"></div>
+  <div class="acts"><button class="b" id="lbtn">Đăng nhập</button></div>
+</div>
+
+<div id="app" hidden>
+  <header><h1>🔑 Quản trị API Key</h1><button class="g" id="logout">Đăng xuất</button></header>
+  <main>
+    <div class="stats" id="stats"></div>
+    <nav id="nav">
+      <button data-t="keys" class="on">Khóa API</button>
+      <button data-t="rules">Quy tắc</button>
+      <button data-t="logs">Nhật ký</button>
+      <button data-t="settings">Cài đặt chung</button>
+    </nav>
+    <section id="t-keys"></section>
+    <section id="t-rules" hidden></section>
+    <section id="t-logs" hidden></section>
+    <section id="t-settings" hidden></section>
+  </main>
+</div>
+
+<dialog id="dlg"></dialog>
+<div id="toast"></div>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (t) => (t ? new Date(t).toLocaleString('vi-VN') : '—');
+let RULES = [], KEYS = [];
+
+function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 2200); }
+
+async function api(method, url, body) {
+  const r = await fetch('/admin/api' + url, {
+    method, credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'admin' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && url !== '/login') { showLogin(); throw new Error('Phiên đã hết hạn'); }
+  if (!r.ok) throw new Error(j.error || 'Lỗi ' + r.status);
+  return j;
+}
+const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message); } };
+
+// ---------- đăng nhập ----------
+function showLogin() { $('#app').hidden = true; $('#login').hidden = false; $('#pw').value = ''; $('#pw').focus(); }
+async function doLogin() {
+  try { await api('POST', '/login', { password: $('#pw').value }); $('#lerr').textContent = ''; await boot(); }
+  catch (e) { $('#lerr').textContent = e.message; }
+}
+$('#lbtn').onclick = doLogin;
+$('#pw').onkeydown = (e) => e.key === 'Enter' && doLogin();
+$('#logout').onclick = async () => { await api('POST', '/logout', {}).catch(() => {}); showLogin(); };
+
+async function boot() {
+  try { await api('GET', '/stats'); } catch { return showLogin(); }
+  $('#login').hidden = true; $('#app').hidden = false;
+  await refreshAll();
+}
+async function refreshAll() { await loadRules(); await loadKeys(); loadStats(); }
+
+// ---------- tab ----------
+$('#nav').onclick = (e) => {
+  const t = e.target.dataset.t; if (!t) return;
+  document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
+  ['keys', 'rules', 'logs', 'settings'].forEach((x) => ($('#t-' + x).hidden = x !== t));
+  if (t === 'logs') loadLogs(); if (t === 'settings') loadSettings(); if (t === 'rules') loadRules(); if (t === 'keys') loadKeys();
+};
+
+async function loadStats() {
+  const s = await api('GET', '/stats');
+  const c = (n, l) => `<div class="stat"><b>${n ?? 0}</b><span>${l}</span></div>`;
+  $('#stats').innerHTML = c(s.keys.active, 'Khóa đang hoạt động') + c(s.keys.total, 'Tổng số khóa') +
+    c(s.last24h.total, 'Yêu cầu 24h qua') + c(s.last24h.limited, 'Bị giới hạn tốc độ (429)') + c(s.last24h.denied, 'Bị từ chối (401/403)');
+}
+
+// ---------- khóa ----------
+async function loadKeys() {
+  KEYS = (await api('GET', '/keys')).keys;
+  const rows = KEYS.map((k) => {
+    const expired = k.expires_at && k.expires_at < Date.now();
+    const st = !k.active ? '<span class="tag off">Đã khóa</span>' : expired ? '<span class="tag warn">Hết hạn</span>' : '<span class="tag ok">Hoạt động</span>';
+    return `<tr>
+      <td><b>${esc(k.name)}</b><div class="muted">${esc(k.note)}</div></td>
+      <td class="mono">${esc(k.prefix)}…</td>
+      <td>${esc(k.rule_name)}</td>
+      <td>${st}</td>
+      <td>${k.today_count} <span class="muted">hôm nay</span><div class="muted">${k.total_requests} tổng</div></td>
+      <td>${fmt(k.last_used_at)}</td>
+      <td>${k.expires_at ? fmt(k.expires_at) : 'Không'}</td>
+      <td style="white-space:nowrap">
+        <button class="g" data-a="edit" data-id="${k.id}">Sửa</button>
+        <button class="g" data-a="toggle" data-id="${k.id}">${k.active ? 'Khóa' : 'Mở'}</button>
+        <button class="g" data-a="rotate" data-id="${k.id}">Đổi khóa</button>
+        <button class="g d" data-a="del" data-id="${k.id}">Xóa</button>
+      </td></tr>`;
+  }).join('');
+  $('#t-keys').innerHTML = `<div class="card">
+    <div class="row"><b>Danh sách khóa API</b><button class="b" id="newKey">+ Tạo khóa mới</button></div>
+    <div class="scroll"><table><thead><tr><th>Tên</th><th>Tiền tố</th><th>Quy tắc</th><th>Trạng thái</th><th>Lượt gọi</th><th>Dùng lần cuối</th><th>Hết hạn</th><th></th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="8" class="muted">Chưa có khóa nào.</td></tr>'}</tbody></table></div></div>`;
+  $('#newKey').onclick = () => keyDialog();
+}
+$('#t-keys').onclick = guard(async (e) => {
+  const b = e.target.closest('button[data-a]'); if (!b) return;
+  const id = Number(b.dataset.id), k = KEYS.find((x) => x.id === id);
+  if (b.dataset.a === 'edit') return keyDialog(k);
+  if (b.dataset.a === 'toggle') { await api('PATCH', '/keys/' + id, { active: !k.active }); toast(k.active ? 'Đã khóa' : 'Đã mở khóa'); }
+  if (b.dataset.a === 'rotate') {
+    if (!confirm(`Tạo khóa mới thay cho "${k.name}"? Khóa cũ sẽ ngừng hoạt động ngay.`)) return;
+    const r = await api('POST', `/keys/${id}/rotate`, {}); showKey(r.key, r.note);
+  }
+  if (b.dataset.a === 'del') { if (!confirm(`Xóa vĩnh viễn khóa "${k.name}"?`)) return; await api('DELETE', '/keys/' + id); toast('Đã xóa'); }
+  await loadKeys(); loadStats();
+});
+
+const dlg = $('#dlg');
+const closeBtn = '<button class="g" type="button" onclick="dlg.close()">Hủy</button>';
+function ruleOptions(sel) { return RULES.map((r) => `<option value="${r.id}" ${r.id === sel ? 'selected' : ''}>${esc(r.name)}</option>`).join(''); }
+const toLocalInput = (t) => (t ? new Date(t - new Date(t).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '');
+
+function keyDialog(k) {
+  dlg.innerHTML = `<h3 style="margin-top:0">${k ? 'Sửa khóa' : 'Tạo khóa mới'}</h3>
+    <label>Tên khóa</label><input id="kn" maxlength="80" value="${esc(k?.name)}" placeholder="vd: Ứng dụng di động">
+    <label>Quy tắc áp dụng</label><select id="kr">${ruleOptions(k?.rule_id)}</select>
+    <label>Hết hạn <span class="hint">(để trống = không hết hạn)</span></label><input id="ke" type="datetime-local" value="${toLocalInput(k?.expires_at)}">
+    <label>Ghi chú</label><input id="kt" maxlength="300" value="${esc(k?.note)}">
+    <div class="acts">${closeBtn}<button class="b" id="ksave">${k ? 'Lưu' : 'Tạo khóa'}</button></div>`;
+  dlg.showModal();
+  $('#ksave').onclick = guard(async () => {
+    const body = { name: $('#kn').value, rule_id: Number($('#kr').value), note: $('#kt').value, expires_at: $('#ke').value ? new Date($('#ke').value).getTime() : null };
+    if (k) { await api('PATCH', '/keys/' + k.id, body); dlg.close(); toast('Đã lưu'); }
+    else { const r = await api('POST', '/keys', body); showKey(r.key, r.note); }
+    await loadKeys(); loadStats();
+  });
+}
+function showKey(key, note) {
+  dlg.innerHTML = `<h3 style="margin-top:0">API key của bạn</h3>
+    <p class="muted">${esc(note)}</p><div class="keybox mono" id="kv">${esc(key)}</div>
+    <p class="muted">Gọi thử: <code>curl -H "X-API-Key: …" ${esc(location.origin)}/api/v1/verify</code></p>
+    <div class="acts"><button class="g" id="kcopy">Sao chép</button><button class="b" onclick="dlg.close()">Xong</button></div>`;
+  if (!dlg.open) dlg.showModal();
+  $('#kcopy').onclick = () => navigator.clipboard.writeText(key).then(() => toast('Đã sao chép'), () => toast('Hãy bôi đen và sao chép thủ công'));
+}
+
+// ---------- quy tắc ----------
+const lines = (s) => String(s || '').split('\n').filter(Boolean);
+async function loadRules() {
+  RULES = (await api('GET', '/rules')).rules;
+  const rows = RULES.map((r) => `<tr>
+    <td><b>${esc(r.name)}</b><div class="muted">${esc(r.description)}</div></td>
+    <td>${r.rate_per_min || '∞'} <span class="muted">/phút</span></td>
+    <td>${r.daily_quota || '∞'} <span class="muted">/ngày</span></td>
+    <td>${lines(r.allowed_ips).length ? lines(r.allowed_ips).map((x) => `<code>${esc(x)}</code>`).join('<br>') : '<span class="muted">Mọi IP</span>'}</td>
+    <td>${lines(r.allowed_endpoints).length ? lines(r.allowed_endpoints).map((x) => `<code>${esc(x)}</code>`).join('<br>') : '<span class="muted">Mọi endpoint</span>'}</td>
+    <td>${lines(r.allowed_origins).length ? lines(r.allowed_origins).map((x) => `<code>${esc(x)}</code>`).join('<br>') : '<span class="muted">Mọi origin</span>'}</td>
+    <td>${r.key_count}</td>
+    <td style="white-space:nowrap"><button class="g" data-a="edit" data-id="${r.id}">Sửa</button> <button class="g d" data-a="del" data-id="${r.id}">Xóa</button></td></tr>`).join('');
+  $('#t-rules').innerHTML = `<div class="card">
+    <div class="row"><b>Quy tắc truy cập</b><button class="b" id="newRule">+ Tạo quy tắc</button></div>
+    <p class="muted" style="margin-top:0">Mỗi khóa gắn với một quy tắc. Sửa quy tắc sẽ áp dụng ngay cho mọi khóa đang dùng nó.</p>
+    <div class="scroll"><table><thead><tr><th>Tên</th><th>Tốc độ</th><th>Hạn mức</th><th>IP cho phép</th><th>Endpoint cho phép</th><th>Origin cho phép</th><th>Số khóa</th><th></th></tr></thead>
+    <tbody>${rows}</tbody></table></div></div>`;
+  $('#newRule').onclick = () => ruleDialog();
+}
+$('#t-rules').onclick = guard(async (e) => {
+  const b = e.target.closest('button[data-a]'); if (!b) return;
+  const r = RULES.find((x) => x.id === Number(b.dataset.id));
+  if (b.dataset.a === 'edit') return ruleDialog(r);
+  if (b.dataset.a === 'del') { if (!confirm(`Xóa quy tắc "${r.name}"?`)) return; await api('DELETE', '/rules/' + r.id); toast('Đã xóa'); await loadRules(); }
+});
+function ruleDialog(r) {
+  dlg.innerHTML = `<h3 style="margin-top:0">${r ? 'Sửa quy tắc' : 'Tạo quy tắc'}</h3>
+    <label>Tên</label><input id="rn" maxlength="60" value="${esc(r?.name)}">
+    <label>Mô tả</label><input id="rd" maxlength="300" value="${esc(r?.description)}">
+    <div class="grid"><div><label>Tối đa yêu cầu / phút <span class="hint">(0 = không giới hạn)</span></label><input id="rr" type="number" min="0" value="${r?.rate_per_min ?? 60}"></div>
+    <div><label>Hạn mức / ngày (UTC) <span class="hint">(0 = không giới hạn)</span></label><input id="rq" type="number" min="0" value="${r?.daily_quota ?? 1000}"></div></div>
+    <label>IP cho phép <span class="hint">— mỗi dòng một IP hoặc CIDR (vd 203.0.113.0/24). Trống = mọi IP</span></label><textarea id="ri">${esc(r?.allowed_ips)}</textarea>
+    <label>Endpoint cho phép <span class="hint">— mỗi dòng một đường dẫn, hỗ trợ * (vd /api/v1/*). Trống = tất cả</span></label><textarea id="re">${esc(r?.allowed_endpoints)}</textarea>
+    <label>Origin cho phép <span class="hint">— cho trình duyệt (vd https://example.com). Trống = mọi origin</span></label><textarea id="ro">${esc(r?.allowed_origins)}</textarea>
+    <div class="acts">${closeBtn}<button class="b" id="rsave">Lưu</button></div>`;
+  dlg.showModal();
+  $('#rsave').onclick = guard(async () => {
+    const body = { name: $('#rn').value, description: $('#rd').value, rate_per_min: $('#rr').value, daily_quota: $('#rq').value,
+      allowed_ips: $('#ri').value, allowed_endpoints: $('#re').value, allowed_origins: $('#ro').value };
+    if (r) await api('PUT', '/rules/' + r.id, body); else await api('POST', '/rules', body);
+    dlg.close(); toast('Đã lưu'); await loadRules();
+  });
+}
+
+// ---------- nhật ký ----------
+async function loadLogs() {
+  const { logs } = await api('GET', '/logs?limit=200');
+  const cls = (s) => (s === 200 ? 'ok' : s === 429 ? 'warn' : 'off');
+  $('#t-logs').innerHTML = `<div class="card"><div class="row"><b>200 yêu cầu gần nhất</b><button class="g" id="rl">Tải lại</button></div>
+    <div class="scroll"><table><thead><tr><th>Thời gian</th><th>Khóa</th><th>Yêu cầu</th><th>IP</th><th>Kết quả</th></tr></thead><tbody>
+    ${logs.map((l) => `<tr><td>${fmt(l.ts)}</td><td class="mono">${esc(l.key_prefix || '—')}</td><td class="mono">${esc(l.method)} ${esc(l.endpoint)}</td><td class="mono">${esc(l.ip)}</td>
+    <td><span class="tag ${cls(l.status)}">${l.status}</span> <span class="muted">${esc(l.reason || '')}</span></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Chưa có dữ liệu.</td></tr>'}
+    </tbody></table></div></div>`;
+  $('#rl').onclick = loadLogs;
+}
+
+// ---------- cài đặt ----------
+async function loadSettings() {
+  const s = await api('GET', '/settings');
+  $('#t-settings').innerHTML = `
+  <div class="card"><b>Quy tắc toàn cục</b>
+    <label class="sw" style="margin-top:12px"><input type="checkbox" id="sen" ${s.enabled ? 'checked' : ''}> <span>Dịch vụ đang bật (tắt = mọi yêu cầu API trả về 503)</span></label>
+    <label>IP bị chặn <span class="hint">— áp dụng cho mọi khóa; mỗi dòng một IP hoặc CIDR</span></label><textarea id="sbl">${esc(s.blocked_ips)}</textarea>
+    <div class="acts"><button class="b" id="ssave">Lưu</button></div></div>
+  <div class="card"><b>Đổi mật khẩu admin</b>
+    <label>Mật khẩu hiện tại</label><input id="pcur" type="password" autocomplete="current-password">
+    <label>Mật khẩu mới <span class="hint">(từ 10 ký tự)</span></label><input id="pnew" type="password" autocomplete="new-password">
+    <div class="acts"><button class="b" id="psave">Đổi mật khẩu</button></div></div>`;
+  $('#ssave').onclick = guard(async () => { await api('PUT', '/settings', { enabled: $('#sen').checked, blocked_ips: $('#sbl').value }); toast('Đã lưu'); });
+  $('#psave').onclick = guard(async () => { await api('POST', '/password', { current: $('#pcur').value, next: $('#pnew').value }); toast('Đã đổi — vui lòng đăng nhập lại'); showLogin(); });
+}
+
+boot();
+</script>
+</body>
+</html>
