@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cổng API Key</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--ink:#1c2230;--mut:#667085;--line:#e4e7ec;--pri:#2559e8;--pri-d:#1b45b9;--ok:#12805c;--warn:#b54708;--err:#c0262d}
+  @media (prefers-color-scheme:dark){:root{--bg:#10131a;--card:#181c25;--ink:#e8ebf2;--mut:#98a2b3;--line:#2a3040;--pri:#5b8aff;--pri-d:#7aa0ff;--ok:#3ccf91;--warn:#f5a623;--err:#ff6b72}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 24px;background:var(--card);border-bottom:1px solid var(--line)}
+  header h1{font-size:17px;margin:0}
+  main{max-width:960px;margin:0 auto;padding:24px 16px 60px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+  .row{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:12px}
+  h2{font-size:16px;margin:0}
+  table{width:100%;border-collapse:collapse}
+  th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+  th{font-size:12px;color:var(--mut);font-weight:600;white-space:nowrap}
+  .scroll{overflow-x:auto}
+  button.b{background:var(--pri);color:#fff;border:0;border-radius:8px;padding:9px 16px;cursor:pointer;font:inherit;font-weight:600}
+  button.b:hover{background:var(--pri-d)}
+  button.b:disabled{opacity:.6;cursor:wait}
+  button.g{background:none;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:5px 10px;cursor:pointer;font:inherit;font-size:13px}
+  button.g:hover{border-color:var(--mut)}
+  button.d{color:var(--err)}
+  input{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 11px}
+  label{display:block;font-size:12px;font-weight:600;color:var(--mut);margin:12px 0 4px}
+  .tag{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;font-weight:600;background:var(--bg);border:1px solid var(--line)}
+  .tag.ok{color:var(--ok)}.tag.off{color:var(--err)}
+  code,.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+  pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;overflow-x:auto;margin:8px 0 0}
+  .muted{color:var(--mut)}
+  .err{color:var(--err);min-height:22px;margin-top:8px;font-size:14px}
+  #auth{max-width:400px;margin:8vh auto}
+  .tabs{display:flex;gap:4px;margin-bottom:6px}
+  .tabs button{flex:1;background:none;border:0;border-bottom:2px solid var(--line);padding:10px;color:var(--mut);cursor:pointer;font:inherit;font-weight:600}
+  .tabs button.on{color:var(--ink);border-color:var(--pri)}
+  dialog{border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);max-width:520px;width:calc(100% - 24px);padding:20px}
+  dialog::backdrop{background:rgba(0,0,0,.45)}
+  .acts{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
+  .keybox{background:var(--bg);border:1px dashed var(--pri);border-radius:8px;padding:10px;word-break:break-all;user-select:all}
+  #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:8px;opacity:0;pointer-events:none;transition:.2s;z-index:50}
+  #toast.show{opacity:1}
+  .hero{text-align:center;margin-bottom:18px}
+  .hero h1{font-size:24px;margin:0 0 6px}
+</style>
+</head>
+<body>
+<div id="auth" hidden>
+  <div class="hero"><h1>🔑 Cổng API Key</h1><div class="muted">Đăng ký để tự tạo và quản lý khóa API của bạn</div></div>
+  <div class="card">
+    <div class="tabs"><button id="tabLogin" class="on">Đăng nhập</button><button id="tabReg">Đăng ký</button></div>
+    <label for="em">Email</label><input id="em" type="email" autocomplete="email" maxlength="120">
+    <label for="pw">Mật khẩu <span class="muted" id="pwHint"></span></label><input id="pw" type="password" autocomplete="current-password" maxlength="200">
+    <div class="err" id="aerr"></div>
+    <div class="acts"><button class="b" id="abtn">Đăng nhập</button></div>
+  </div>
+</div>
+
+<div id="app" hidden>
+  <header><h1>🔑 Cổng API Key</h1><div><span class="muted" id="who"></span> <button class="g" id="chpw">Đổi mật khẩu</button> <button class="g" id="logout">Đăng xuất</button></div></header>
+  <main>
+    <div class="card">
+      <div class="row"><h2>Khóa API của bạn</h2><button class="b" id="newKey">+ Tạo khóa mới</button></div>
+      <div class="muted" id="limits" style="margin-bottom:8px"></div>
+      <div class="scroll"><table><thead><tr><th>Tên</th><th>Khóa</th><th>Trạng thái</th><th>Hôm nay</th><th>Tổng</th><th>Dùng lần cuối</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+    </div>
+    <div class="card">
+      <h2>Cách sử dụng</h2>
+      <p class="muted" style="margin:6px 0 0">Gửi khóa trong header <code>X-API-Key</code> (hoặc <code>Authorization: Bearer</code>):</p>
+      <pre id="sample" class="mono"></pre>
+      <p class="muted" style="margin-bottom:0">Mã lỗi: 401 sai/thiếu khóa · 403 khóa bị khóa hoặc không được phép · 429 vượt giới hạn tốc độ hoặc hạn mức ngày.</p>
+    </div>
+  </main>
+</div>
+
+<dialog id="dlg"></dialog>
+<div id="toast"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (t) => (t ? new Date(t).toLocaleString('vi-VN') : '—');
+const dlg = $('#dlg');
+let KEYS = [], ME = null, mode = 'login', REG_OPEN = true;
+
+function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 2400); }
+async function api(method, url, body) {
+  const r = await fetch('/user/api' + url, {
+    method, credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'user' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && url !== '/login') { showAuth(); throw new Error('Vui lòng đăng nhập'); }
+  if (!r.ok) throw new Error(j.error || 'Lỗi ' + r.status);
+  return j;
+}
+const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message); } };
+
+// ---------- đăng nhập / đăng ký ----------
+function setMode(m) {
+  mode = m;
+  $('#tabLogin').classList.toggle('on', m === 'login'); $('#tabReg').classList.toggle('on', m === 'reg');
+  $('#abtn').textContent = m === 'login' ? 'Đăng nhập' : 'Tạo tài khoản';
+  $('#pwHint').textContent = m === 'reg' ? '(từ 8 ký tự)' : '';
+  $('#pw').autocomplete = m === 'login' ? 'current-password' : 'new-password';
+  $('#aerr').textContent = (m === 'reg' && !REG_OPEN) ? 'Hiện chưa mở đăng ký tài khoản mới.' : '';
+}
+$('#tabLogin').onclick = () => setMode('login');
+$('#tabReg').onclick = () => setMode('reg');
+async function submitAuth() {
+  const btn = $('#abtn'); btn.disabled = true;
+  try {
+    await api('POST', mode === 'login' ? '/login' : '/register', { email: $('#em').value, password: $('#pw').value });
+    $('#pw').value = ''; $('#aerr').textContent = '';
+    await boot();
+  } catch (e) { $('#aerr').textContent = e.message; }
+  btn.disabled = false;
+}
+$('#abtn').onclick = submitAuth;
+$('#pw').onkeydown = $('#em').onkeydown = (e) => e.key === 'Enter' && submitAuth();
+async function showAuth() {
+  $('#app').hidden = true; $('#auth').hidden = false;
+  try { REG_OPEN = (await api('GET', '/config')).reg_open; } catch {}
+  setMode(mode);
+}
+$('#logout').onclick = async () => { await api('POST', '/logout', {}).catch(() => {}); showAuth(); };
+
+async function boot() {
+  try { ME = await api('GET', '/me'); } catch { return showAuth(); }
+  $('#auth').hidden = true; $('#app').hidden = false;
+  $('#who').textContent = ME.email;
+  await loadKeys();
+}
+
+// ---------- khóa ----------
+async function loadKeys() {
+  ME = await api('GET', '/me');
+  KEYS = (await api('GET', '/keys')).keys;
+  const r = ME.rule;
+  $('#limits').textContent = `Đã tạo ${KEYS.length}/${ME.max_keys} khóa` + (r ? ` · Giới hạn mỗi khóa: ${r.rate_per_min || '∞'} yêu cầu/phút, ${r.daily_quota || '∞'} yêu cầu/ngày` : '');
+  $('#newKey').disabled = KEYS.length >= ME.max_keys;
+  $('#rows').innerHTML = KEYS.map((k) => `<tr>
+    <td><b>${esc(k.name)}</b></td><td class="mono">${esc(k.prefix)}…</td>
+    <td>${k.active ? '<span class="tag ok">Hoạt động</span>' : '<span class="tag off">Đã tắt</span>'}</td>
+    <td>${k.today_count}${k.daily_quota ? ' <span class="muted">/ ' + k.daily_quota + '</span>' : ''}</td><td>${k.total_requests}</td><td>${fmt(k.last_used_at)}</td>
+    <td style="white-space:nowrap"><button class="g" data-a="toggle" data-id="${k.id}">${k.active ? 'Tắt' : 'Bật'}</button>
+      <button class="g" data-a="rename" data-id="${k.id}">Đổi tên</button>
+      <button class="g" data-a="rotate" data-id="${k.id}">Đổi khóa</button>
+      <button class="g d" data-a="del" data-id="${k.id}">Xóa</button></td></tr>`).join('') ||
+    '<tr><td colspan="7" class="muted">Bạn chưa có khóa nào. Bấm "Tạo khóa mới" để bắt đầu.</td></tr>';
+  $('#sample').textContent = `curl -H "X-API-Key: wk_khoa_cua_ban" ${location.origin}/api/v1/verify`;
+}
+$('#rows').onclick = guard(async (e) => {
+  const b = e.target.closest('button[data-a]'); if (!b) return;
+  const id = Number(b.dataset.id), k = KEYS.find((x) => x.id === id);
+  if (b.dataset.a === 'toggle') await api('PATCH', '/keys/' + id, { active: !k.active });
+  if (b.dataset.a === 'rename') { const n = prompt('Tên mới cho khóa:', k.name); if (!n) return; await api('PATCH', '/keys/' + id, { name: n }); }
+  if (b.dataset.a === 'rotate') {
+    if (!confirm(`Tạo khóa mới thay cho "${k.name}"? Khóa cũ sẽ ngừng hoạt động ngay.`)) return;
+    showKey((await api('POST', `/keys/${id}/rotate`, {})));
+  }
+  if (b.dataset.a === 'del') { if (!confirm(`Xóa vĩnh viễn khóa "${k.name}"?`)) return; await api('DELETE', '/keys/' + id); toast('Đã xóa'); }
+  await loadKeys();
+});
+$('#newKey').onclick = () => {
+  dlg.innerHTML = `<h3 style="margin-top:0">Tạo khóa mới</h3><label>Tên khóa</label><input id="kn" maxlength="60" placeholder="vd: Ứng dụng của tôi">
+    <div class="acts"><button class="g" onclick="dlg.close()">Hủy</button><button class="b" id="ksave">Tạo khóa</button></div>`;
+  dlg.showModal(); $('#kn').focus();
+  $('#ksave').onclick = guard(async () => { const r = await api('POST', '/keys', { name: $('#kn').value }); showKey(r); await loadKeys(); });
+};
+function showKey(r) {
+  dlg.innerHTML = `<h3 style="margin-top:0">API key của bạn</h3><p class="muted">${esc(r.note)}</p>
+    <div class="keybox mono">${esc(r.key)}</div>
+    <div class="acts"><button class="g" id="kcopy">Sao chép</button><button class="b" onclick="dlg.close()">Xong</button></div>`;
+  if (!dlg.open) dlg.showModal();
+  $('#kcopy').onclick = () => navigator.clipboard.writeText(r.key).then(() => toast('Đã sao chép'), () => toast('Hãy bôi đen và sao chép thủ công'));
+}
+
+// ---------- đổi mật khẩu ----------
+$('#chpw').onclick = () => {
+  dlg.innerHTML = `<h3 style="margin-top:0">Đổi mật khẩu</h3>
+    <label>Mật khẩu hiện tại</label><input id="p1" type="password" autocomplete="current-password">
+    <label>Mật khẩu mới <span class="muted">(từ 8 ký tự)</span></label><input id="p2" type="password" autocomplete="new-password">
+    <div class="acts"><button class="g" onclick="dlg.close()">Hủy</button><button class="b" id="psave">Đổi mật khẩu</button></div>`;
+  dlg.showModal();
+  $('#psave').onclick = guard(async () => { await api('POST', '/password', { current: $('#p1').value, next: $('#p2').value }); dlg.close(); toast('Đã đổi mật khẩu'); });
+};
+
+boot();
+</script>
+</body>
+</html>

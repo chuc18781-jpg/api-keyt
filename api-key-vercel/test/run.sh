@@ -2,8 +2,14 @@
 # Kiểm thử end-to-end với Redis giả lập. Dùng: bash test/run.sh   (PARSE_BODY=1 để mô phỏng req.body của Vercel)
 cd "$(dirname "$0")/.."
 T=$(mktemp -d)
-export MOCK_PORT=4455 PORT=3456 UPSTASH_REDIS_REST_URL=http://127.0.0.1:4455 UPSTASH_REDIS_REST_TOKEN=testtoken ADMIN_PASSWORD='matkhau-test-123'
-node test/mock-upstash.js & MP=$!
+export MOCK_PORT=4455 PORT=3456 ADMIN_PASSWORD='matkhau-test-123'
+if [ "$MODE" = "tcp" ]; then   # Redis thật qua REDIS_URL (cần redis-server)
+  redis-server --port 6390 --requirepass pw123 --dir $T --save "" --daemonize no >/dev/null 2>&1 & MP=$!
+  export REDIS_URL=redis://default:pw123@127.0.0.1:6390
+else                           # Upstash REST giả lập
+  export UPSTASH_REDIS_REST_URL=http://127.0.0.1:4455 UPSTASH_REDIS_REST_TOKEN=testtoken
+  node test/mock-upstash.js & MP=$!
+fi
 node test/dev-server.js > $T/server.log 2>&1 & SP=$!
 sleep 1
 B=http://127.0.0.1:3456
@@ -88,8 +94,61 @@ curl -s -X DELETE "${A[@]}" $B/admin/api/keys/$(echo "$KJ2" | py "d['id']") >/de
 chk "xóa quy tắc" "$(code -X DELETE "${A[@]}" $B/admin/api/rules/$RID)" 200
 
 if curl -s $B/../__dump >/dev/null 2>&1; then :; fi
-DUMP=$(curl -s http://127.0.0.1:4455/__dump)
+if [ "$MODE" = "tcp" ]; then DUMP=$(redis-cli -p 6390 -a pw123 --no-auth-warning --scan | while read k; do echo "$k"; redis-cli -p 6390 -a pw123 --no-auth-warning hgetall "$k" 2>/dev/null; redis-cli -p 6390 -a pw123 --no-auth-warning get "$k" 2>/dev/null; done)
+else DUMP=$(curl -s http://127.0.0.1:4455/__dump); fi
 if echo "$DUMP" | grep -q "$NEW"; then echo "FAIL khóa gốc nằm trong Redis"; fail=$((fail+1)); else echo "OK   Redis chỉ lưu hash, không lưu khóa gốc"; pass=$((pass+1)); fi
+
+# ---------- cổng người dùng ----------
+UA=(-H 'Content-Type: application/json' -H 'X-Requested-With: user' -b $T/u1 -c $T/u1)
+UB=(-H 'Content-Type: application/json' -H 'X-Requested-With: user' -b $T/u2 -c $T/u2)
+chk "trang chủ" "$(code $B/)" 200
+chk "user: thiếu header CSRF" "$(code -X POST -H 'Content-Type: application/json' -d '{}' $B/user/api/register)" 403
+chk "user: chưa đăng nhập" "$(code $B/user/api/me)" 401
+chk "đăng ký email sai" "$(code -X POST "${UA[@]}" -d '{"email":"abc","password":"12345678"}' $B/user/api/register)" 400
+chk "đăng ký mật khẩu ngắn" "$(code -X POST "${UA[@]}" -d '{"email":"a@test.com","password":"123"}' $B/user/api/register)" 400
+chk "đăng ký thành công" "$(code -X POST "${UA[@]}" -d '{"email":"A@Test.com","password":"matkhau-user-1"}' $B/user/api/register)" 201
+chk "đăng ký trùng email (không phân biệt hoa thường)" "$(code -X POST "${UB[@]}" -d '{"email":"a@test.com","password":"matkhau-user-1"}' $B/user/api/register)" 409
+chk "me sau đăng ký" "$(curl -s "${UA[@]}" $B/user/api/me | py "d['email']")" a@test.com
+UK=$(curl -s -X POST "${UA[@]}" -d '{"name":"khoa 1"}' $B/user/api/keys); UKEY=$(echo "$UK" | py "d['key']"); UKID=$(echo "$UK" | py "d['id']")
+chk "khóa của người dùng gọi được API" "$(code -H "X-API-Key: $UKEY" $B/api/v1/verify)" 200
+chk "tạo khóa thứ 2" "$(code -X POST "${UA[@]}" -d '{"name":"khoa 2"}' $B/user/api/keys)" 201
+chk "tạo khóa thứ 3" "$(code -X POST "${UA[@]}" -d '{"name":"khoa 3"}' $B/user/api/keys)" 201
+chk "khóa thứ 4 vượt giới hạn" "$(code -X POST "${UA[@]}" -d '{"name":"khoa 4"}' $B/user/api/keys)" 403
+chk "admin thấy chủ sở hữu khóa" "$(curl -s "${A[@]}" $B/admin/api/keys | py "any(k['owner']=='a@test.com' for k in d['keys'])")" True
+chk "đăng ký người dùng 2" "$(code -X POST "${UB[@]}" -d '{"email":"b@test.com","password":"matkhau-user-2"}' $B/user/api/register)" 201
+chk "người dùng 2 không thấy khóa của người 1" "$(curl -s "${UB[@]}" $B/user/api/keys | py "len(d['keys'])")" 0
+chk "người dùng 2 không xóa được khóa người 1" "$(code -X DELETE "${UB[@]}" $B/user/api/keys/$UKID)" 404
+chk "đăng nhập sai mật khẩu" "$(code -X POST "${UB[@]}" -d '{"email":"b@test.com","password":"saisaisai"}' $B/user/api/login)" 401
+chk "đăng nhập email không tồn tại" "$(code -X POST "${UB[@]}" -d '{"email":"khong@co.com","password":"saisaisai"}' $B/user/api/login)" 401
+chk "người dùng tắt khóa" "$(code -X PATCH "${UA[@]}" -d '{"active":false}' $B/user/api/keys/$UKID)" 200
+chk "khóa đã tắt bị từ chối" "$(code -H "X-API-Key: $UKEY" $B/api/v1/verify)" 403
+code -X PATCH "${UA[@]}" -d '{"active":true}' $B/user/api/keys/$UKID >/dev/null
+NEWU=$(curl -s -X POST "${UA[@]}" -d '{}' $B/user/api/keys/$UKID/rotate | py "d['key']")
+chk "khóa cũ mất hiệu lực sau khi đổi" "$(code -H "X-API-Key: $UKEY" $B/api/v1/verify)" 401
+chk "khóa mới dùng được" "$(code -H "X-API-Key: $NEWU" $B/api/v1/verify)" 200
+UID1=$(curl -s "${A[@]}" $B/admin/api/users | py "[u['id'] for u in d['users'] if u['email']=='a@test.com'][0]")
+chk "admin liệt kê 2 người dùng" "$(curl -s "${A[@]}" $B/admin/api/users | py "len(d['users'])")" 2
+code -X PATCH "${A[@]}" -d '{"active":false}' $B/admin/api/users/$UID1 >/dev/null
+chk "khóa tài khoản chặn khóa API của họ" "$(code -H "X-API-Key: $NEWU" $B/api/v1/verify)" 403
+chk "tài khoản bị khóa mất phiên" "$(code "${UA[@]}" $B/user/api/me)" 401
+chk "tài khoản bị khóa không đăng nhập được" "$(code -X POST "${UA[@]}" -d '{"email":"a@test.com","password":"matkhau-user-1"}' $B/user/api/login)" 403
+code -X PATCH "${A[@]}" -d '{"active":true}' $B/admin/api/users/$UID1 >/dev/null
+chk "mở khóa tài khoản: khóa API dùng lại được" "$(code -H "X-API-Key: $NEWU" $B/api/v1/verify)" 200
+chk "admin đặt lại mật khẩu người dùng" "$(code -X POST "${A[@]}" -d '{"password":"matkhau-admin-dat"}' $B/admin/api/users/$UID1/password)" 200
+chk "phiên cũ hết hiệu lực sau khi đặt lại" "$(code "${UA[@]}" $B/user/api/me)" 401
+chk "đăng nhập bằng mật khẩu mới" "$(code -X POST "${UA[@]}" -d '{"email":"a@test.com","password":"matkhau-admin-dat"}' $B/user/api/login)" 200
+chk "người dùng đổi mật khẩu" "$(code -X POST "${UA[@]}" -d '{"current":"matkhau-admin-dat","next":"matkhau-user-3"}' $B/user/api/password)" 200
+chk "vẫn đăng nhập sau khi tự đổi mật khẩu" "$(code "${UA[@]}" $B/user/api/me)" 200
+code -X PUT "${A[@]}" -d '{"reg_open":false}' $B/admin/api/settings >/dev/null
+chk "đóng đăng ký" "$(code -X POST "${UB[@]}" -d '{"email":"c@test.com","password":"matkhau-user-9"}' $B/user/api/register)" 403
+code -X PUT "${A[@]}" -d '{"reg_open":true,"user_max_keys":1}' $B/admin/api/settings >/dev/null
+chk "giảm số khóa tối đa thì không tạo thêm được" "$(code -X POST "${UB[@]}" -d '{"name":"a"}' $B/user/api/keys)" 201
+chk "…khóa thứ 2 của người 2 bị chặn" "$(code -X POST "${UB[@]}" -d '{"name":"b"}' $B/user/api/keys)" 403
+for i in 1 2 3 4 5 6 7 8 9 10 11; do code -X POST "${UB[@]}" -H 'X-Forwarded-For: 8.8.4.4' -d '{"email":"z@test.com","password":"sai"}' $B/user/api/login >/dev/null; done
+chk "khóa tạm thời sau nhiều lần đăng nhập sai" "$(code -X POST "${UB[@]}" -H 'X-Forwarded-For: 8.8.4.4' -d '{"email":"z@test.com","password":"sai"}' $B/user/api/login)" 429
+chk "admin xóa người dùng" "$(code -X DELETE "${A[@]}" $B/admin/api/users/$UID1)" 200
+chk "khóa của người đã xóa không dùng được" "$(code -H "X-API-Key: $NEWU" $B/api/v1/verify)" 401
+chk "email đã xóa đăng ký lại được" "$(code -X POST "${UA[@]}" -d '{"email":"a@test.com","password":"matkhau-user-4"}' $B/user/api/register)" 201
 
 chk "đổi mật khẩu" "$(code -X POST "${A[@]}" -d '{"current":"matkhau-test-123","next":"matkhau-moi-4567"}' $B/admin/api/password)" 200
 chk "phiên cũ bị hủy" "$(code -b $T/cj $B/admin/api/keys)" 401

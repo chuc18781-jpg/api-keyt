@@ -13,6 +13,8 @@ vercel.com → **Add New → Project** → chọn repo vừa tạo → **Framewo
 ### 3. Gắn Upstash Redis
 Trong dự án Vercel: **Storage** (hoặc **Marketplace**) → chọn **Upstash Redis** → tạo database (chọn vùng gần vùng chạy hàm, ví dụ Singapore) → **Connect to Project**. Vercel tự thêm các biến môi trường `KV_REST_API_URL` và `KV_REST_API_TOKEN` (hoặc `UPSTASH_REDIS_REST_URL/TOKEN`); code nhận cả hai kiểu.
 
+> Nếu bạn gắn một Redis thường (Vercel thêm biến `REDIS_URL`) thay vì Upstash REST, code cũng tự dùng `REDIS_URL` (kết nối TCP/TLS). Nếu có cả hai, ưu tiên Upstash REST.
+
 ### 4. Đặt mật khẩu admin
 **Settings → Environment Variables**, thêm:
 
@@ -29,6 +31,14 @@ Trong dự án Vercel: **Storage** (hoặc **Marketplace**) → chọn **Upstash
 - Gọi API: `curl -H "X-API-Key: wk_..." https://ten-mien-cua-ban.vercel.app/api/v1/verify`
 
 Cách dùng admin (tạo quy tắc, tạo khóa, mã lỗi) giống bản trước. Quy tắc "Mặc định" được tạo sẵn.
+
+## Cổng người dùng (trang chủ `/`)
+
+Khách vào trang chủ, đăng ký bằng email + mật khẩu (từ 8 ký tự), rồi tự tạo/tắt/đổi tên/đổi khóa/xóa khóa API của mình và xem lượt dùng.
+- Admin → tab **Người dùng**: khóa/mở, đặt lại mật khẩu, xóa tài khoản (xóa luôn khóa của họ). Khóa tài khoản sẽ vô hiệu hóa mọi khóa API của người đó.
+- Admin → **Cài đặt chung → Đăng ký tài khoản người dùng**: bật/tắt đăng ký, chọn quy tắc áp cho khóa của người dùng, số khóa tối đa mỗi người (mặc định 3).
+- Chưa có xác minh email và quên mật khẩu qua email (cần dịch vụ gửi mail). Người quên mật khẩu nhờ admin đặt lại.
+- Chống dò mật khẩu: tối đa 10 lần sai/10 phút theo IP và theo email; tối đa 10 lượt đăng ký/giờ mỗi IP.
 
 ## Khác với bản chạy trên máy
 

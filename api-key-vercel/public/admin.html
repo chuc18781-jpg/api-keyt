@@ -66,11 +66,13 @@
     <nav id="nav">
       <button data-t="keys" class="on">Khóa API</button>
       <button data-t="rules">Quy tắc</button>
+      <button data-t="users">Người dùng</button>
       <button data-t="logs">Nhật ký</button>
       <button data-t="settings">Cài đặt chung</button>
     </nav>
     <section id="t-keys"></section>
     <section id="t-rules" hidden></section>
+    <section id="t-users" hidden></section>
     <section id="t-logs" hidden></section>
     <section id="t-settings" hidden></section>
   </main>
@@ -121,8 +123,8 @@ async function refreshAll() { await loadRules(); await loadKeys(); loadStats(); 
 $('#nav').onclick = (e) => {
   const t = e.target.dataset.t; if (!t) return;
   document.querySelectorAll('#nav button').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
-  ['keys', 'rules', 'logs', 'settings'].forEach((x) => ($('#t-' + x).hidden = x !== t));
-  if (t === 'logs') loadLogs(); if (t === 'settings') loadSettings(); if (t === 'rules') loadRules(); if (t === 'keys') loadKeys();
+  ['keys', 'rules', 'users', 'logs', 'settings'].forEach((x) => ($('#t-' + x).hidden = x !== t));
+  if (t === 'logs') loadLogs(); if (t === 'settings') loadSettings(); if (t === 'rules') loadRules(); if (t === 'keys') loadKeys(); if (t === 'users') loadUsers();
 };
 
 async function loadStats() {
@@ -139,7 +141,7 @@ async function loadKeys() {
     const expired = k.expires_at && k.expires_at < Date.now();
     const st = !k.active ? '<span class="tag off">Đã khóa</span>' : expired ? '<span class="tag warn">Hết hạn</span>' : '<span class="tag ok">Hoạt động</span>';
     return `<tr>
-      <td><b>${esc(k.name)}</b><div class="muted">${esc(k.note)}</div></td>
+      <td><b>${esc(k.name)}</b><div class="muted">${esc(k.note)}</div>${k.owner ? `<div class="muted">👤 ${esc(k.owner)}</div>` : ''}</td>
       <td class="mono">${esc(k.prefix)}…</td>
       <td>${esc(k.rule_name)}</td>
       <td>${st}</td>
@@ -246,6 +248,35 @@ function ruleDialog(r) {
   });
 }
 
+// ---------- người dùng ----------
+let USERS = [];
+async function loadUsers() {
+  USERS = (await api('GET', '/users')).users;
+  const rows = USERS.map((u) => `<tr>
+    <td><b>${esc(u.email)}</b></td>
+    <td>${u.active ? '<span class="tag ok">Hoạt động</span>' : '<span class="tag off">Đã khóa</span>'}</td>
+    <td>${u.key_count}</td><td>${fmt(u.created_at)}</td>
+    <td style="white-space:nowrap"><button class="g" data-a="toggle" data-id="${u.id}">${u.active ? 'Khóa' : 'Mở'}</button>
+      <button class="g" data-a="pw" data-id="${u.id}">Đặt lại mật khẩu</button>
+      <button class="g d" data-a="del" data-id="${u.id}">Xóa</button></td></tr>`).join('');
+  $('#t-users').innerHTML = `<div class="card"><div class="row"><b>Người dùng đã đăng ký (${USERS.length})</b><button class="g" id="ru">Tải lại</button></div>
+    <p class="muted" style="margin-top:0">Khóa tài khoản sẽ chặn đăng nhập và vô hiệu hóa mọi khóa API của người đó. Xóa tài khoản sẽ xóa luôn các khóa của họ.</p>
+    <div class="scroll"><table><thead><tr><th>Email</th><th>Trạng thái</th><th>Số khóa</th><th>Ngày đăng ký</th><th></th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="5" class="muted">Chưa có người dùng nào đăng ký.</td></tr>'}</tbody></table></div></div>`;
+  $('#ru').onclick = loadUsers;
+}
+$('#t-users').onclick = guard(async (e) => {
+  const b = e.target.closest('button[data-a]'); if (!b) return;
+  const u = USERS.find((x) => x.id === Number(b.dataset.id));
+  if (b.dataset.a === 'toggle') await api('PATCH', '/users/' + u.id, { active: !u.active });
+  if (b.dataset.a === 'pw') {
+    const p = prompt(`Mật khẩu mới cho ${u.email} (từ 8 ký tự):`); if (!p) return;
+    await api('POST', `/users/${u.id}/password`, { password: p }); toast('Đã đặt lại mật khẩu'); return;
+  }
+  if (b.dataset.a === 'del') { if (!confirm(`Xóa tài khoản ${u.email} và mọi khóa của họ?`)) return; await api('DELETE', '/users/' + u.id); toast('Đã xóa'); }
+  await loadUsers();
+});
+
 // ---------- nhật ký ----------
 async function loadLogs() {
   const { logs } = await api('GET', '/logs?limit=200');
@@ -260,17 +291,25 @@ async function loadLogs() {
 
 // ---------- cài đặt ----------
 async function loadSettings() {
+  if (!RULES.length) await loadRules();
   const s = await api('GET', '/settings');
   $('#t-settings').innerHTML = `
   <div class="card"><b>Quy tắc toàn cục</b>
     <label class="sw" style="margin-top:12px"><input type="checkbox" id="sen" ${s.enabled ? 'checked' : ''}> <span>Dịch vụ đang bật (tắt = mọi yêu cầu API trả về 503)</span></label>
     <label>IP bị chặn <span class="hint">— áp dụng cho mọi khóa; mỗi dòng một IP hoặc CIDR</span></label><textarea id="sbl">${esc(s.blocked_ips)}</textarea>
     <div class="acts"><button class="b" id="ssave">Lưu</button></div></div>
+  <div class="card"><b>Đăng ký tài khoản người dùng</b>
+    <label class="sw" style="margin-top:12px"><input type="checkbox" id="ureg" ${s.reg_open ? 'checked' : ''}> <span>Cho phép người lạ tự đăng ký tài khoản</span></label>
+    <label>Quy tắc áp dụng cho khóa của người dùng <span class="hint">(chỉ áp dụng cho khóa tạo mới)</span></label>
+    <select id="urule">${ruleOptions(s.user_rule_id)}</select>
+    <label>Số khóa tối đa mỗi người dùng</label><input id="umax" type="number" min="0" max="100" value="${s.user_max_keys}">
+    <div class="acts"><button class="b" id="usave">Lưu</button></div></div>
   <div class="card"><b>Đổi mật khẩu admin</b>
     <label>Mật khẩu hiện tại</label><input id="pcur" type="password" autocomplete="current-password">
     <label>Mật khẩu mới <span class="hint">(từ 10 ký tự)</span></label><input id="pnew" type="password" autocomplete="new-password">
     <div class="acts"><button class="b" id="psave">Đổi mật khẩu</button></div></div>`;
   $('#ssave').onclick = guard(async () => { await api('PUT', '/settings', { enabled: $('#sen').checked, blocked_ips: $('#sbl').value }); toast('Đã lưu'); });
+  $('#usave').onclick = guard(async () => { await api('PUT', '/settings', { reg_open: $('#ureg').checked, user_rule_id: Number($('#urule').value), user_max_keys: Number($('#umax').value) }); toast('Đã lưu'); });
   $('#psave').onclick = guard(async () => { await api('POST', '/password', { current: $('#pcur').value, next: $('#pnew').value }); toast('Đã đổi — vui lòng đăng nhập lại'); showLogin(); });
 }
 

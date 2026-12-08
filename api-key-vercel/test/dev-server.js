@@ -12,7 +12,11 @@ http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(fs.readFileSync(path.join(__dirname, '../public/admin.html')));
   }
-  if (/^\/(admin\/api|api\/v1)(\/|$)/.test(p) || p === '/health' || p === '/') {
+  if (p === '/') {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(fs.readFileSync(path.join(__dirname, '../public/index.html')));
+  }
+  if (/^\/(admin\/api|user\/api|api\/v1)(\/|$)/.test(p) || p === '/health') {
     u.searchParams.set('__p', p);
     req.url = '/api/index?' + u.searchParams;
     if (process.env.PARSE_BODY === '1' && req.method !== 'GET') { // mô phỏng req.body do Vercel đọc sẵn

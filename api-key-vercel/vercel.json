@@ -3,13 +3,13 @@
     { "source": "/admin", "destination": "/admin.html" },
     { "source": "/admin/", "destination": "/admin.html" },
     { "source": "/admin/api/:path*", "destination": "/api/index?__p=/admin/api/:path*" },
+    { "source": "/user/api/:path*", "destination": "/api/index?__p=/user/api/:path*" },
     { "source": "/api/v1/:path*", "destination": "/api/index?__p=/api/v1/:path*" },
-    { "source": "/health", "destination": "/api/index?__p=/health" },
-    { "source": "/", "destination": "/api/index?__p=/" }
+    { "source": "/health", "destination": "/api/index?__p=/health" }
   ],
   "headers": [
     {
-      "source": "/admin",
+      "source": "/(admin|admin.html|index.html)",
       "headers": [
         { "key": "Content-Security-Policy", "value": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'" },
         { "key": "X-Frame-Options", "value": "DENY" },
@@ -18,7 +18,7 @@
       ]
     },
     {
-      "source": "/admin.html",
+      "source": "/",
       "headers": [
         { "key": "Content-Security-Policy", "value": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'" },
         { "key": "X-Frame-Options", "value": "DENY" },

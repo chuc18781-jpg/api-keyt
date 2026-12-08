@@ -101,8 +101,13 @@ async function authorize(req, endpoint) {
 
   const key = J(await R.cmd('HGET', 'keys', keyId));
   if (!key) return fail(401, 'API key không hợp lệ');
-  const rule = J(await R.cmd('HGET', 'rules', key.rule_id));
+  const [ruleRaw, ownerRaw] = await R.pipe([['HGET', 'rules', key.rule_id], ...(key.user_id ? [['HGET', 'users', key.user_id]] : [])]);
+  const rule = J(ruleRaw);
   if (!rule) return fail(403, 'Quy tắc của khóa không còn tồn tại', {}, key);
+  if (key.user_id) {
+    const owner = J(ownerRaw);
+    if (!owner || !owner.active) return fail(403, 'Tài khoản chủ khóa đã bị khóa hoặc không còn tồn tại', {}, key);
+  }
 
   if (!key.active) return fail(403, 'API key đã bị vô hiệu hóa', {}, key);
   if (key.expires_at && key.expires_at < Date.now()) return fail(403, 'API key đã hết hạn', {}, key);
@@ -305,6 +310,9 @@ async function handleAdminApi(req, res, pathname, url) {
     if (!seg[1] && method === 'GET') {
       const [keys, rules] = [await allKeys(), await allRules()];
       const rn = Object.fromEntries(rules.map((r) => [r.id, r.name]));
+      const um = {};
+      if (keys.some((k) => k.user_id))
+        Object.values(R.toObj(await R.cmd('HGETALL', 'users'))).forEach((s) => { const u = J(s); um[u.id] = u.email; });
       const day = U.today();
       const r = await R.pipe(keys.flatMap((k) => [['GET', `dq:${k.id}:${day}`], ['HGETALL', 'kstat:' + k.id]]));
       return send(res, 200, {
@@ -312,6 +320,7 @@ async function handleAdminApi(req, res, pathname, url) {
           const st = R.toObj(r[i * 2 + 1]);
           return {
             id: k.id, name: k.name, prefix: k.prefix, rule_id: k.rule_id, rule_name: rn[k.rule_id] || '(đã xóa)',
+            owner: k.user_id ? um[k.user_id] || '(đã xóa)' : null,
             active: k.active, expires_at: k.expires_at, note: k.note, created_at: k.created_at,
             last_used_at: st.last ? Number(st.last) : null, total_requests: Number(st.total || 0), today_count: Number(r[i * 2] || 0),
           };
@@ -387,15 +396,61 @@ async function handleAdminApi(req, res, pathname, url) {
     }
   }
 
+  // ---- người dùng đăng ký ----
+  if (seg[0] === 'users') {
+    if (!seg[1] && method === 'GET') {
+      const users = Object.values(R.toObj(await R.cmd('HGETALL', 'users'))).map(J).sort((a, b) => b.id - a.id);
+      const keys = await allKeys();
+      return send(res, 200, {
+        users: users.map((u) => ({ id: u.id, email: u.email, active: u.active, created_at: u.created_at, key_count: keys.filter((k) => k.user_id === u.id).length })),
+      });
+    }
+    const uid = Number(seg[1]);
+    const user = J(await R.cmd('HGET', 'users', uid));
+    if (!user) throw bad('Không tìm thấy người dùng', 404);
+    if (!seg[2] && method === 'PATCH') {
+      const b = await readJson(req);
+      if (b.active !== undefined) user.active = !!b.active;
+      await R.cmd('HSET', 'users', uid, JSON.stringify(user));
+      return send(res, 200, { ok: true });
+    }
+    if (!seg[2] && method === 'DELETE') {
+      const mine = (await allKeys()).filter((k) => k.user_id === uid);
+      await R.pipe([
+        ...mine.flatMap((k) => [['DEL', 'kh:' + k.hash], ['HDEL', 'keys', k.id], ['DEL', 'kstat:' + k.id]]),
+        ['DEL', 'ue:' + user.email], ['HDEL', 'users', uid],
+      ]);
+      return send(res, 200, { ok: true, deleted_keys: mine.length });
+    }
+    if (seg[2] === 'password' && method === 'POST') {
+      const b = await readJson(req);
+      if (typeof b.password !== 'string' || b.password.length < 8 || b.password.length > 200) throw bad('Mật khẩu mới phải từ 8 ký tự');
+      user.pw = U.hashPassword(b.password);
+      await R.cmd('HSET', 'users', uid, JSON.stringify(user));
+      return send(res, 200, { ok: true });
+    }
+  }
+
   // ---- cài đặt chung ----
   if (seg[0] === 'settings') {
     if (method === 'GET') {
       const [en, bl] = await R.cmd('HMGET', 'settings', 'enabled', 'blocked_ips');
-      return send(res, 200, { enabled: en !== '0', blocked_ips: bl || '' });
+      const us = await userSettings();
+      return send(res, 200, { enabled: en !== '0', blocked_ips: bl || '', reg_open: us.reg_open, user_rule_id: us.rule_id, user_max_keys: us.max_keys });
     }
     if (method === 'PUT') {
       const b = await readJson(req);
       const cmds = [];
+      if (b.reg_open !== undefined) cmds.push(['HSET', 'settings', 'reg_open', b.reg_open ? '1' : '0']);
+      if (b.user_rule_id !== undefined) {
+        if (!(await R.cmd('HGET', 'rules', Number(b.user_rule_id)))) throw bad('Quy tắc không tồn tại');
+        cmds.push(['HSET', 'settings', 'user_rule_id', Number(b.user_rule_id)]);
+      }
+      if (b.user_max_keys !== undefined) {
+        const n = Number(b.user_max_keys);
+        if (!Number.isInteger(n) || n < 0 || n > 100) throw bad('Số khóa tối đa phải là số nguyên từ 0 đến 100');
+        cmds.push(['HSET', 'settings', 'user_max_keys', n]);
+      }
       if (b.blocked_ips !== undefined) {
         const l = U.splitList(b.blocked_ips);
         const x = l.find((e) => !U.validIpEntry(e));
@@ -436,6 +491,165 @@ async function handleAdminApi(req, res, pathname, url) {
   throw bad('Không tìm thấy', 404);
 }
 
+// ====================== CỔNG NGƯỜI DÙNG ======================
+const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/;
+let DUMMY_HASH = null;
+const ucookie = (req, v, maxAge) => `usid=${v}; Max-Age=${maxAge}; Path=/; HttpOnly; SameSite=Strict${secure(req)}`;
+
+function userSig(p, user) {
+  const base = process.env.SESSION_SECRET || process.env.ADMIN_PASSWORD;
+  if (!base) throw bad('Chưa cấu hình biến môi trường ADMIN_PASSWORD trên Vercel', 503);
+  // gắn mật khẩu đã băm vào khóa ký: đổi mật khẩu thì phiên cũ mất hiệu lực
+  const k = crypto.createHash('sha256').update(`user|${base}|${user.pw}`).digest();
+  return crypto.createHmac('sha256', k).update(p).digest('base64url');
+}
+function makeUserToken(user) {
+  const p = Buffer.from(JSON.stringify({ uid: user.id, exp: Date.now() + SESSION_TTL * 1000 })).toString('base64url');
+  return `${p}.${userSig(p, user)}`;
+}
+async function currentUser(req) {
+  const m = /(?:^|;\s*)usid=([^;]+)/.exec(req.headers.cookie || '');
+  if (!m) return null;
+  const [p, s] = m[1].split('.');
+  if (!p || !s) return null;
+  let pl;
+  try { pl = JSON.parse(Buffer.from(p, 'base64url').toString()); } catch { return null; }
+  if (!pl || !Number.isInteger(pl.uid) || !(pl.exp > Date.now())) return null;
+  const user = J(await R.cmd('HGET', 'users', pl.uid));
+  if (!user || !user.active) return null;
+  const want = userSig(p, user);
+  if (s.length !== want.length || !crypto.timingSafeEqual(Buffer.from(s), Buffer.from(want))) return null;
+  return user;
+}
+async function userSettings() {
+  const [reg, rid, mk] = await R.cmd('HMGET', 'settings', 'reg_open', 'user_rule_id', 'user_max_keys');
+  let ruleId = Number(rid) || 0;
+  if (!ruleId || !(await R.cmd('HGET', 'rules', ruleId))) ruleId = (await allRules())[0]?.id || 0;
+  return { reg_open: reg !== '0', rule_id: ruleId, max_keys: mk === null || mk === undefined ? 3 : Number(mk) };
+}
+
+async function handleUserApi(req, res, pathname) {
+  const seg = pathname.replace(/^\/user\/api\/?/, '').split('/').filter(Boolean);
+  const method = req.method;
+  if (method !== 'GET' && req.headers['x-requested-with'] !== 'user') throw bad('Thiếu header X-Requested-With', 403);
+  const ip = U.clientIp(req);
+  await ensureDefaultRule();
+
+  if (seg[0] === 'config' && method === 'GET') return send(res, 200, { reg_open: (await userSettings()).reg_open });
+
+  if (seg[0] === 'register' && method === 'POST') {
+    if (!(await userSettings()).reg_open) throw bad('Hiện chưa mở đăng ký tài khoản mới', 403);
+    const rk = 'urg:' + ip;
+    const [n] = await R.pipe([['INCR', rk], ['EXPIRE', rk, 3600]]);
+    if (n > 10) throw bad('Đăng ký quá nhiều lần, vui lòng thử lại sau', 429);
+    const b = await readJson(req);
+    const email = String(b.email || '').trim().toLowerCase();
+    if (email.length > 120 || !EMAIL_RE.test(email)) throw bad('Email không hợp lệ');
+    if (typeof b.password !== 'string' || b.password.length < 8 || b.password.length > 200) throw bad('Mật khẩu phải từ 8 ký tự');
+    const id = Number(await R.cmd('INCR', 'seq:user'));
+    if ((await R.cmd('SET', 'ue:' + email, id, 'NX')) !== 'OK') throw bad('Email này đã được đăng ký', 409);
+    const user = { id, email, pw: U.hashPassword(b.password), active: true, created_at: Date.now() };
+    await R.cmd('HSET', 'users', id, JSON.stringify(user));
+    return send(res, 201, { ok: true }, { 'Set-Cookie': ucookie(req, makeUserToken(user), SESSION_TTL) });
+  }
+
+  if (seg[0] === 'login' && method === 'POST') {
+    const b = await readJson(req);
+    const email = String(b.email || '').trim().toLowerCase().slice(0, 120);
+    const k1 = 'ulf:' + ip, k2 = 'ulf:e:' + email;
+    const [n1, , n2] = await R.pipe([['INCR', k1], ['EXPIRE', k1, 600], ['INCR', k2], ['EXPIRE', k2, 600]]);
+    if (n1 > 10 || n2 > 10) throw bad('Thử sai quá nhiều lần, vui lòng đợi vài phút', 429);
+    const id = await R.cmd('GET', 'ue:' + email);
+    const user = id ? J(await R.cmd('HGET', 'users', id)) : null;
+    DUMMY_HASH = DUMMY_HASH || U.hashPassword('mat-khau-gia-de-chong-do-thoi-gian');
+    const ok = U.verifyPassword(String(b.password || ''), user ? user.pw : DUMMY_HASH);
+    if (!user || !ok) throw bad('Email hoặc mật khẩu không đúng', 401);
+    if (!user.active) throw bad('Tài khoản đã bị khóa', 403);
+    await R.pipe([['DEL', k1], ['DEL', k2]]);
+    return send(res, 200, { ok: true }, { 'Set-Cookie': ucookie(req, makeUserToken(user), SESSION_TTL) });
+  }
+  if (seg[0] === 'logout' && method === 'POST') return send(res, 200, { ok: true }, { 'Set-Cookie': ucookie(req, '', 0) });
+
+  const user = await currentUser(req);
+  if (!user) throw bad('Chưa đăng nhập', 401);
+  const mineKeys = async () => (await allKeys()).filter((k) => k.user_id === user.id);
+
+  if (seg[0] === 'me' && method === 'GET') {
+    const s = await userSettings();
+    const rule = J(await R.cmd('HGET', 'rules', s.rule_id));
+    return send(res, 200, {
+      email: user.email, created_at: user.created_at, max_keys: s.max_keys, key_count: (await mineKeys()).length,
+      rule: rule ? { name: rule.name, rate_per_min: rule.rate_per_min, daily_quota: rule.daily_quota } : null,
+    });
+  }
+
+  if (seg[0] === 'keys') {
+    if (!seg[1] && method === 'GET') {
+      const keys = await mineKeys();
+      const rules = Object.fromEntries((await allRules()).map((r) => [r.id, r]));
+      const day = U.today();
+      const r = await R.pipe(keys.flatMap((k) => [['GET', `dq:${k.id}:${day}`], ['HGETALL', 'kstat:' + k.id]]));
+      return send(res, 200, {
+        keys: keys.map((k, i) => {
+          const st = R.toObj(r[i * 2 + 1]);
+          const rl = rules[k.rule_id];
+          return {
+            id: k.id, name: k.name, prefix: k.prefix, active: k.active, created_at: k.created_at,
+            rate_per_min: rl ? rl.rate_per_min : null, daily_quota: rl ? rl.daily_quota : null,
+            last_used_at: st.last ? Number(st.last) : null, total_requests: Number(st.total || 0), today_count: Number(r[i * 2] || 0),
+          };
+        }),
+      });
+    }
+    if (!seg[1] && method === 'POST') {
+      const b = await readJson(req);
+      const name = String(b.name || '').trim();
+      if (!name || name.length > 60) throw bad('Tên khóa bắt buộc (tối đa 60 ký tự)');
+      const s = await userSettings();
+      if ((await mineKeys()).length >= s.max_keys) throw bad(`Bạn chỉ được tạo tối đa ${s.max_keys} khóa`, 403);
+      if (!s.rule_id) throw bad('Quản trị viên chưa thiết lập quy tắc cho người dùng', 503);
+      const { full, prefix, hash } = genKey();
+      const id = Number(await R.cmd('INCR', 'seq:key'));
+      const rec = { id, name, prefix, hash, rule_id: s.rule_id, user_id: user.id, active: true, expires_at: null, note: '', created_at: Date.now() };
+      await R.pipe([['SET', 'kh:' + hash, id], ['HSET', 'keys', id, JSON.stringify(rec)]]);
+      return send(res, 201, { id, key: full, note: 'Chỉ hiển thị một lần — hãy sao chép ngay.' });
+    }
+    const id = Number(seg[1]);
+    const key = J(await R.cmd('HGET', 'keys', id));
+    if (!key || key.user_id !== user.id) throw bad('Không tìm thấy khóa', 404);
+    if (seg[2] === 'rotate' && method === 'POST') {
+      const { full, prefix, hash } = genKey();
+      await R.pipe([['DEL', 'kh:' + key.hash], ['SET', 'kh:' + hash, id], ['HSET', 'keys', id, JSON.stringify({ ...key, prefix, hash })]]);
+      return send(res, 200, { id, key: full, note: 'Khóa cũ đã mất hiệu lực. Chỉ hiển thị một lần.' });
+    }
+    if (!seg[2] && method === 'PATCH') {
+      const b = await readJson(req);
+      if (b.name !== undefined) {
+        const name = String(b.name).trim();
+        if (!name || name.length > 60) throw bad('Tên khóa không hợp lệ');
+        key.name = name;
+      }
+      if (b.active !== undefined) key.active = !!b.active;
+      await R.cmd('HSET', 'keys', id, JSON.stringify(key));
+      return send(res, 200, { ok: true });
+    }
+    if (!seg[2] && method === 'DELETE') {
+      await R.pipe([['DEL', 'kh:' + key.hash], ['HDEL', 'keys', id], ['DEL', 'kstat:' + id]]);
+      return send(res, 200, { ok: true });
+    }
+  }
+
+  if (seg[0] === 'password' && method === 'POST') {
+    const b = await readJson(req);
+    if (!U.verifyPassword(String(b.current || ''), user.pw)) throw bad('Mật khẩu hiện tại sai', 401);
+    if (typeof b.next !== 'string' || b.next.length < 8 || b.next.length > 200) throw bad('Mật khẩu mới phải từ 8 ký tự');
+    user.pw = U.hashPassword(b.next);
+    await R.cmd('HSET', 'users', user.id, JSON.stringify(user));
+    return send(res, 200, { ok: true }, { 'Set-Cookie': ucookie(req, makeUserToken(user), SESSION_TTL) });
+  }
+  throw bad('Không tìm thấy', 404);
+}
+
 // ====================== ĐIỂM VÀO ======================
 module.exports = async (req, res) => {
   try {
@@ -447,6 +661,7 @@ module.exports = async (req, res) => {
     if (pathname === '/health') return send(res, 200, { ok: true });
     if (pathname === '/') return send(res, 200, 'API Key Service\nGọi GET /api/v1/verify với header X-API-Key.\nAdmin: /admin\n');
     if (pathname.startsWith('/admin/api')) return await handleAdminApi(req, res, pathname, url);
+    if (pathname.startsWith('/user/api')) return await handleUserApi(req, res, pathname);
     if (pathname.startsWith('/api/v1/')) return await handlePublic(req, res, pathname);
     return send(res, 404, { ok: false, error: 'Không tìm thấy' });
   } catch (e) {
